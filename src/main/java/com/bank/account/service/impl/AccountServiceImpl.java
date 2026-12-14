@@ -2,6 +2,8 @@ package com.bank.account.service.impl;
 
 import com.bank.account.client.CustomerClient;
 import com.bank.account.client.CustomerType;
+import com.bank.account.client.TransactionClient;
+import com.bank.account.client.TransactionDto;
 import com.bank.account.config.AccountProperties;
 import com.bank.account.exception.BusinessException;
 import com.bank.account.exception.NotFoundException;
@@ -32,6 +34,7 @@ public class AccountServiceImpl implements AccountService {
     private final CustomerClient customerClient;
     private final List<AccountOpeningRule> rules;
     private final AccountProperties properties;
+    private final TransactionClient transactionClient;
 
     @Override
     public Single<Account> create(Account account) {
@@ -78,14 +81,17 @@ public class AccountServiceImpl implements AccountService {
         return findById(id).flatMapCompletable(repository::delete);
     }
 
+    /** Deposita un monto y registra el movimiento. */
     @Override
     public Single<Account> deposit(String id, BigDecimal amount) {
         return findById(id)
                 .map(account -> applyMovement(account, amount))
                 .flatMap(repository::save)
+                .flatMap(saved -> registerTransaction(saved, "DEPOSIT", amount).toSingleDefault(saved))
                 .doOnSuccess(a -> log.info("Depósito de {} en cuenta {}", amount, a.getAccountNumber()));
     }
 
+    /** Retira un monto si hay saldo suficiente y registra el movimiento. */
     @Override
     public Single<Account> withdraw(String id, BigDecimal amount) {
         return findById(id)
@@ -97,6 +103,7 @@ public class AccountServiceImpl implements AccountService {
                     return applyMovement(account, amount.negate());
                 })
                 .flatMap(repository::save)
+                .flatMap(saved -> registerTransaction(saved, "WITHDRAWAL", amount).toSingleDefault(saved))
                 .doOnSuccess(a -> log.info("Retiro de {} en cuenta {}", amount, a.getAccountNumber()));
     }
 
@@ -173,5 +180,17 @@ public class AccountServiceImpl implements AccountService {
 
     private String generateAccountNumber() {
         return "191-" + ThreadLocalRandom.current().nextInt(10_000_000, 100_000_000);
+    }
+
+    /** Envía el movimiento a transaction-service. */
+    private Completable registerTransaction(Account account, String type, BigDecimal amount) {
+        return transactionClient.register(new TransactionDto(
+                account.getId(),
+                "ACCOUNT",
+                account.getCustomerId(),
+                type,
+                amount,
+                BigDecimal.ZERO,
+                type + " en cuenta " + account.getAccountNumber()));
     }
 }

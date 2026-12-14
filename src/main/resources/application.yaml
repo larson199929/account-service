@@ -12,6 +12,8 @@ spring:
 services:
   customer:
     url: http://localhost:8081
+  transaction:
+    url: http://localhost:8084
 account:
   checking-maintenance-fee: 15.00
   savings-monthly-movement-limit: 10
