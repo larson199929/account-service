@@ -1,0 +1,309 @@
+openapi: 3.0.3
+info:
+  title: account-service
+  description: >
+    Cuentas bancarias (pasivos): ahorro, corriente y plazo fijo. Valida las reglas de apertura
+    según el tipo de cliente (consultando customer-service) y registra cada depósito y retiro
+    en transaction-service.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8082
+    description: Local
+tags:
+  - name: Accounts
+    description: CRUD de cuentas
+  - name: Movements
+    description: Depósitos, retiros y saldo
+paths:
+  /api/v1/accounts:
+    post:
+      tags: [Accounts]
+      summary: Abrir una cuenta
+      description: >
+        Personal: máximo 1 cuenta de ahorro y 1 corriente; plazo fijo sin límite.
+        Empresarial: solo cuentas corrientes (varias) con al menos un titular.
+        Plazo fijo requiere allowedDayOfMonth.
+      operationId: createAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountRequest'
+            examples:
+              savings:
+                summary: Cuenta de ahorro personal
+                value:
+                  customerId: 6b1d955f61bf6a8e695d50cb
+                  type: SAVINGS
+                  initialBalance: 100
+              fixedTerm:
+                summary: Plazo fijo personal
+                value:
+                  customerId: 6b1d955f61bf6a8e695d50cb
+                  type: FIXED_TERM
+                  initialBalance: 1000
+                  allowedDayOfMonth: 15
+              businessChecking:
+                summary: Cuenta corriente empresarial
+                value:
+                  customerId: 6b1d955f61bf6a8e695d50cc
+                  type: CHECKING
+                  holders: [Ana Torres]
+                  authorizedSigners: [María Ruiz]
+      responses:
+        '201':
+          description: Cuenta creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    get:
+      tags: [Accounts]
+      summary: Listar cuentas (todas o de un cliente)
+      operationId: findAccounts
+      parameters:
+        - name: customerId
+          in: query
+          required: false
+          description: Si se envía, devuelve solo las cuentas de ese cliente
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista de cuentas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AccountResponse'
+  /api/v1/accounts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    get:
+      tags: [Accounts]
+      summary: Obtener una cuenta por id
+      operationId: findAccountById
+      responses:
+        '200':
+          description: Cuenta encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Accounts]
+      summary: Actualizar titulares, firmantes y día permitido
+      description: Solo modifica holders, authorizedSigners y allowedDayOfMonth (plazo fijo). El saldo no se modifica.
+      operationId: updateAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountRequest'
+      responses:
+        '200':
+          description: Cuenta actualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Accounts]
+      summary: Eliminar una cuenta
+      operationId: deleteAccount
+      responses:
+        '204':
+          description: Cuenta eliminada
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/accounts/{id}/deposits:
+    post:
+      tags: [Movements]
+      summary: Depositar en una cuenta
+      description: Aplica las reglas de movimientos y registra el movimiento DEPOSIT en transaction-service.
+      operationId: deposit
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AmountRequest'
+      responses:
+        '200':
+          description: Depósito realizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/accounts/{id}/withdrawals:
+    post:
+      tags: [Movements]
+      summary: Retirar de una cuenta
+      description: Requiere saldo suficiente; registra el movimiento WITHDRAWAL en transaction-service.
+      operationId: withdraw
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AmountRequest'
+      responses:
+        '200':
+          description: Retiro realizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/accounts/{id}/balance:
+    get:
+      tags: [Movements]
+      summary: Consultar saldo disponible
+      operationId: getBalance
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Saldo de la cuenta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  parameters:
+    AccountId:
+      name: id
+      in: path
+      required: true
+      description: Id de la cuenta (MongoDB)
+      schema:
+        type: string
+  schemas:
+    AccountType:
+      type: string
+      enum: [SAVINGS, CHECKING, FIXED_TERM]
+    AccountRequest:
+      type: object
+      required: [customerId, type]
+      properties:
+        customerId:
+          type: string
+        type:
+          $ref: '#/components/schemas/AccountType'
+        initialBalance:
+          type: number
+          minimum: 0
+          description: Saldo inicial; 0 si no se envía
+        allowedDayOfMonth:
+          type: integer
+          minimum: 1
+          maximum: 28
+          description: Obligatorio para FIXED_TERM
+        holders:
+          type: array
+          description: Titulares (obligatorio al menos uno en cuentas empresariales)
+          items:
+            type: string
+        authorizedSigners:
+          type: array
+          description: Firmantes autorizados (cero o más)
+          items:
+            type: string
+    AmountRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          example: 100
+    AccountResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        accountNumber:
+          type: string
+          example: 191-12345678
+        customerId:
+          type: string
+        type:
+          $ref: '#/components/schemas/AccountType'
+        balance:
+          type: number
+        maintenanceFee:
+          type: number
+        monthlyMovementLimit:
+          type: integer
+          nullable: true
+        monthlyMovementCount:
+          type: integer
+        allowedDayOfMonth:
+          type: integer
+          nullable: true
+        holders:
+          type: array
+          items:
+            type: string
+        authorizedSigners:
+          type: array
+          items:
+            type: string
+    BalanceResponse:
+      type: object
+      properties:
+        accountNumber:
+          type: string
+        type:
+          $ref: '#/components/schemas/AccountType'
+        balance:
+          type: number
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: ACCOUNT_LIMIT
+        message:
+          type: string
+  responses:
+    BadRequest:
+      description: >
+        Regla de negocio o validación incumplida: CUSTOMER_NOT_FOUND, ACCOUNT_LIMIT,
+        ACCOUNT_TYPE_NOT_ALLOWED, HOLDER_REQUIRED, ALLOWED_DAY_REQUIRED, INSUFFICIENT_BALANCE,
+        MOVEMENT_LIMIT_REACHED, DAY_NOT_ALLOWED, VALIDATION_ERROR
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Cuenta no encontrada (NOT_FOUND)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
