@@ -1,3 +1,20 @@
+server:
+  port: 8082
 spring:
   application:
     name: account-service
+  data:
+    mongodb:
+      uri: mongodb://localhost:27017/accountdb
+  cloud:
+    config:
+      enabled: false
+services:
+  customer:
+    url: http://localhost:8081
+account:
+  checking-maintenance-fee: 15.00
+  savings-monthly-movement-limit: 10
+logging:
+  level:
+    com.bank: DEBUG
