@@ -5,6 +5,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.bank.account.client.CreditClient;
 import com.bank.account.client.CustomerClient;
 import com.bank.account.client.CustomerDto;
 import com.bank.account.client.CustomerType;
@@ -15,6 +16,7 @@ import com.bank.account.exception.BusinessException;
 import com.bank.account.exception.NotFoundException;
 import com.bank.account.model.Account;
 import com.bank.account.model.AccountType;
+import com.bank.account.model.CustomerProfile;
 import com.bank.account.repository.AccountRepository;
 import com.bank.account.service.rule.AccountOpeningRule;
 import com.bank.account.service.rule.BusinessAccountRule;
@@ -28,6 +30,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,9 +42,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class AccountServiceImplTest {
 
     private static final CustomerDto PERSONAL =
-            new CustomerDto("c1", CustomerType.PERSONAL, "Juan Perez");
+            new CustomerDto("c1", CustomerType.PERSONAL, "Juan Perez", CustomerProfile.STANDARD);
     private static final CustomerDto BUSINESS =
-            new CustomerDto("c2", CustomerType.BUSINESS, "Empresa SAC");
+            new CustomerDto("c2", CustomerType.BUSINESS, "Empresa SAC", CustomerProfile.STANDARD);
     private static final String CURRENT_PERIOD = YearMonth.now().toString();
 
     @Mock
@@ -53,15 +56,20 @@ class AccountServiceImplTest {
     @Mock
     private TransactionClient transactionClient;
 
+    @Mock
+    private CreditClient creditClient;
+
     private AccountServiceImpl service;
 
     @BeforeEach
     void setUp() {
         List<AccountOpeningRule> rules =
                 List.of(new PersonalAccountRule(repository), new BusinessAccountRule());
-        AccountProperties properties = new AccountProperties(new BigDecimal("15.00"), 2);
+        AccountProperties properties = new AccountProperties(new BigDecimal("15.00"), 2,
+                Map.of(AccountType.SAVINGS, new BigDecimal("50")), 3, new BigDecimal("2.00"),
+                new BigDecimal("500"));
         service = new AccountServiceImpl(repository, customerClient, transactionClient, rules,
-                properties);
+                properties, creditClient);
     }
 
     private static Predicate<Throwable> hasCode(String code) {
@@ -107,6 +115,19 @@ class AccountServiceImplTest {
                         && a.getMaintenanceFee().signum() == 0
                         && a.getMonthlyMovementLimit() == 2
                         && a.getMonthlyMovementCount() == 0);
+    }
+
+    @Test
+    void create_personalSavings_belowMinimumOpeningAmount_returnsError() {
+        Account account = newAccount("c1", AccountType.SAVINGS);
+        account.setBalance(new BigDecimal("10"));
+        when(customerClient.findById("c1")).thenReturn(Single.just(PERSONAL));
+        when(repository.countByCustomerIdAndType("c1", AccountType.SAVINGS))
+                .thenReturn(Single.just(0L));
+
+        service.create(account).test()
+                .assertError(hasCode("MINIMUM_OPENING_AMOUNT"));
+        verify(repository, never()).save(any());
     }
 
     @Test
@@ -261,5 +282,89 @@ class AccountServiceImplTest {
         when(repository.delete(account)).thenReturn(Completable.complete());
 
         service.delete("a1").test().assertComplete();
+    }
+
+    @Test
+    void create_vipSavings_withoutCreditCard_returnsCreditCardRequired() {
+        CustomerDto vip = new CustomerDto("c1", CustomerType.PERSONAL, "Ana Vip", CustomerProfile.VIP);
+        when(customerClient.findById("c1")).thenReturn(Single.just(vip));
+        when(repository.countByCustomerIdAndType("c1", AccountType.SAVINGS))
+                .thenReturn(Single.just(0L));
+        when(creditClient.hasActiveCreditCard("c1")).thenReturn(Single.just(false));
+
+        service.create(newAccount("c1", AccountType.SAVINGS)).test()
+                .assertError(hasCode("CREDIT_CARD_REQUIRED"));
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void create_vipSavings_withCreditCard_setsMinimumDailyAverage() {
+        CustomerDto vip = new CustomerDto("c1", CustomerType.PERSONAL, "Ana Vip", CustomerProfile.VIP);
+        Account account = newAccount("c1", AccountType.SAVINGS);
+        account.setBalance(new BigDecimal("1000"));
+        when(customerClient.findById("c1")).thenReturn(Single.just(vip));
+        when(repository.countByCustomerIdAndType("c1", AccountType.SAVINGS))
+                .thenReturn(Single.just(0L));
+        when(creditClient.hasActiveCreditCard("c1")).thenReturn(Single.just(true));
+        saveReturnsArgument();
+
+        service.create(account).test()
+                .assertValue(a -> a.getProfile() == CustomerProfile.VIP
+                        && a.getMinimumDailyAverage().compareTo(new BigDecimal("500")) == 0);
+    }
+
+    @Test
+    void create_pymeChecking_withCreditCard_hasNoMaintenanceFee() {
+        CustomerDto pyme = new CustomerDto("c2", CustomerType.BUSINESS, "Pyme SAC", CustomerProfile.PYME);
+        Account account = newAccount("c2", AccountType.CHECKING);
+        account.setHolders(List.of("Ana Torres"));
+        when(customerClient.findById("c2")).thenReturn(Single.just(pyme));
+        when(creditClient.hasActiveCreditCard("c2")).thenReturn(Single.just(true));
+        saveReturnsArgument();
+
+        service.create(account).test()
+                .assertValue(a -> a.getMaintenanceFee().signum() == 0);
+    }
+
+    @Test
+    void deposit_afterFreeTransactions_chargesCommission() {
+        Account checking = savings(new BigDecimal("100"), 3, CURRENT_PERIOD);
+        checking.setType(AccountType.CHECKING);
+        checking.setMonthlyMovementLimit(null);
+        when(repository.findById("a1")).thenReturn(Maybe.just(checking));
+        saveReturnsArgument();
+        when(transactionClient.register(any(TransactionDto.class)))
+                .thenReturn(Completable.complete());
+
+        service.deposit("a1", new BigDecimal("50")).test()
+                .assertValue(a -> a.getBalance().compareTo(new BigDecimal("148.00")) == 0);
+    }
+
+    @Test
+    void transfer_toThirdParty_movesBalanceAndRegistersBothMovements() {
+        Account source = savings(new BigDecimal("100"), 0, CURRENT_PERIOD);
+        Account target = savings(new BigDecimal("20"), 0, CURRENT_PERIOD);
+        target.setId("a2");
+        target.setAccountNumber("191-22222222");
+        target.setCustomerId("c9");
+        when(repository.findById("a1")).thenReturn(Maybe.just(source));
+        when(repository.findByAccountNumber("191-22222222")).thenReturn(Maybe.just(target));
+        saveReturnsArgument();
+        when(transactionClient.register(any(TransactionDto.class)))
+                .thenReturn(Completable.complete());
+
+        service.transfer("a1", "191-22222222", new BigDecimal("30")).test()
+                .assertValue(a -> a.getBalance().compareTo(new BigDecimal("70")) == 0);
+        verify(transactionClient, org.mockito.Mockito.times(2)).register(any(TransactionDto.class));
+    }
+
+    @Test
+    void transfer_whenTargetMissing_returnsNotFound() {
+        when(repository.findById("a1"))
+                .thenReturn(Maybe.just(savings(new BigDecimal("100"), 0, CURRENT_PERIOD)));
+        when(repository.findByAccountNumber("191-00000000")).thenReturn(Maybe.empty());
+
+        service.transfer("a1", "191-00000000", BigDecimal.TEN).test()
+                .assertError(NotFoundException.class);
     }
 }

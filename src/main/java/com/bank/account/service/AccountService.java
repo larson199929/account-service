@@ -22,4 +22,6 @@ public interface AccountService {
     Single<Account> deposit(String id, BigDecimal amount);
 
     Single<Account> withdraw(String id, BigDecimal amount);
+
+    Single<Account> transfer(String sourceId, String targetAccountNumber, BigDecimal amount);
 }

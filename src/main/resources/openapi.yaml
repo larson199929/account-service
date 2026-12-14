@@ -177,6 +177,34 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/accounts/{id}/transfers:
+    post:
+      tags: [Movements]
+      summary: Transferir a otra cuenta del banco
+      description: >
+        Transfiere a una cuenta propia o de terceros del mismo banco usando su número de cuenta.
+        Descuenta de la cuenta origen (con comisión si ya pasó las transacciones gratis del mes),
+        abona en la cuenta destino y registra TRANSFER_OUT y TRANSFER_IN en transaction-service.
+      operationId: transfer
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '200':
+          description: Transferencia realizada; devuelve la cuenta origen actualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/accounts/{id}/balance:
     get:
       tags: [Movements]
@@ -283,6 +311,18 @@ components:
           $ref: '#/components/schemas/AccountType'
         balance:
           type: number
+    TransferRequest:
+      type: object
+      required: [targetAccountNumber, amount]
+      properties:
+        targetAccountNumber:
+          type: string
+          example: 191-12345678
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          example: 50
     ErrorResponse:
       type: object
       properties:
@@ -296,7 +336,9 @@ components:
       description: >
         Regla de negocio o validación incumplida: CUSTOMER_NOT_FOUND, ACCOUNT_LIMIT,
         ACCOUNT_TYPE_NOT_ALLOWED, HOLDER_REQUIRED, ALLOWED_DAY_REQUIRED, INSUFFICIENT_BALANCE,
-        MOVEMENT_LIMIT_REACHED, DAY_NOT_ALLOWED, VALIDATION_ERROR
+        MOVEMENT_LIMIT_REACHED, DAY_NOT_ALLOWED, MINIMUM_OPENING_AMOUNT, CREDIT_CARD_REQUIRED,
+        VIP_MINIMUM_BALANCE, SAME_ACCOUNT, CUSTOMER_SERVICE_TIMEOUT, CUSTOMER_SERVICE_UNAVAILABLE,
+        CUSTOMER_SERVICE_ERROR, CREDIT_SERVICE_UNAVAILABLE, VALIDATION_ERROR
       content:
         application/json:
           schema:
