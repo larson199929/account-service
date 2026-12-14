@@ -32,9 +32,9 @@ public class AccountServiceImpl implements AccountService {
 
     private final AccountRepository repository;
     private final CustomerClient customerClient;
+    private final TransactionClient transactionClient;
     private final List<AccountOpeningRule> rules;
     private final AccountProperties properties;
-    private final TransactionClient transactionClient;
 
     @Override
     public Single<Account> create(Account account) {
