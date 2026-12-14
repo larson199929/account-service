@@ -32,4 +32,6 @@ public class Account {
     private List<String> holders;
     private List<String> authorizedSigners;
     private LocalDateTime createdAt;
+    private CustomerProfile profile;
+    private BigDecimal minimumDailyAverage;
 }

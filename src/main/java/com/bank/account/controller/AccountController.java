@@ -4,6 +4,7 @@ import com.bank.account.dto.AccountRequest;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.AmountRequest;
 import com.bank.account.dto.BalanceResponse;
+import com.bank.account.dto.TransferRequest;
 import com.bank.account.mapper.AccountMapper;
 import com.bank.account.service.AccountService;
 import io.reactivex.rxjava3.core.Completable;
@@ -71,6 +72,13 @@ public class AccountController {
     public Single<AccountResponse> withdraw(@PathVariable String id,
                                             @Valid @RequestBody AmountRequest request) {
         return service.withdraw(id, request.amount()).map(AccountMapper::toResponse);
+    }
+
+    @PostMapping("/{id}/transfers")
+    public Single<AccountResponse> transfer(@PathVariable String id,
+                                            @Valid @RequestBody TransferRequest request) {
+        return service.transfer(id, request.targetAccountNumber(), request.amount())
+                .map(AccountMapper::toResponse);
     }
 
     @GetMapping("/{id}/balance")
